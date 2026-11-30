@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]  # ubuntu = Server ohne Desktop
         python: ["3.9", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -96,9 +96,39 @@ jobs:
           name: windows
           path: build/installer/*.exe
 
+  build-skript:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skript-Paket (ohne Oberfläche nutzbar, auch Linux/Server)
+        run: |
+          v=$(python3 -c "import moodle_sync; print(moodle_sync.__version__)")
+          d="Moodle-Sync-$v-Skript"
+          mkdir -p "build/$d" build/installer
+          cp moodle_sync.py moodle_ui.py ui.html config.example.toml README.md install.sh uninstall.sh install.cmd uninstall.cmd "build/$d/"
+          (cd build && zip -qr "installer/$d.zip" "$d")
+          python3 -I "build/$d/moodle_sync.py" hilfe > /dev/null
+      - name: Skript-Paket auf Linux ohne Desktop installieren und benutzen
+        run: |
+          export HOME=$(mktemp -d)
+          cd build && unzip -q installer/*.zip -d "$HOME/dl" && cd "$HOME/dl"/*/
+          sh install.sh --kein-job < /dev/null
+          m="$HOME/.local/bin/moodle-sync"
+          "$m" zeitplan 07:00 19:00
+          "$m" zeitplan | grep -q "07:00, 19:00"
+          "$m" job status || true
+          test "$(stat -c %a "$HOME/.config/moodle-sync")" = 700
+          "$m" uninstall < /dev/null
+          test ! -e "$m"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skript
+          path: build/installer/*.zip
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-mac, build-windows]
+    needs: [build-mac, build-windows, build-skript]
     runs-on: ubuntu-latest
     permissions:
       contents: write

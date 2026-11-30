@@ -14,13 +14,24 @@ Befehle:
   moodle-sync login <kurz>   Zugang neu einrichten (Token bzw. Cookie)
   moodle-sync kurse <kurz>   eingeschriebene Kurse mit IDs anzeigen
   moodle-sync job an|aus     Hintergrund-Job ein-/ausschalten (ohne Argument: Status)
+
+Ohne Oberfläche einrichten (z. B. auf einem Server):
+  moodle-sync uni-neu <kurz> <adresse>      Uni hinzufügen
+  moodle-sync login <kurz>                  anmelden (fragt im Terminal)
+  moodle-sync kurse <kurz>                  Kurse mit IDs anzeigen
+  moodle-sync kurs-neu <kurz> <id> <ordner> Kurs in einen Ordner laden
+  moodle-sync kurs-weg <kurz> <id>          Kurs nicht mehr laden
+  moodle-sync uni-weg <kurz>                Uni entfernen
+  moodle-sync zeitplan [08:00 18:00]        Uhrzeiten anzeigen oder setzen
+
   moodle-sync auto           was der Job aufruft: lädt nur, wenn ein Termin offen ist
 
 Ist eine Browser-Sitzung abgelaufen, öffnet sich der Browser und das Skript
 fragt direkt nach dem neuen Cookie. Alte Befehle (setup/courses/sync) gehen weiter.
 
-Läuft auf macOS und Windows, nur mit der Python-Standardbibliothek (ab 3.9).
-Zugangsdaten liegen im macOS-Schlüsselbund bzw. in der Windows-Anmeldeinformationsverwaltung.
+Läuft auf macOS, Windows und Linux, nur mit der Python-Standardbibliothek (ab 3.9).
+Zugangsdaten liegen im macOS-Schlüsselbund, in der Windows-Anmeldeinformationsverwaltung
+bzw. unter Linux in einer nur für dich lesbaren Datei (~/.config/moodle-sync/.secrets.json).
 """
 
 from __future__ import annotations
@@ -31,6 +42,7 @@ import socket
 import hashlib
 import html
 import http.cookiejar
+import filecmp
 import json
 import os
 import re
@@ -177,7 +189,7 @@ except ImportError:  # Python < 3.11 (z. B. das python3 von macOS): kleiner Pars
             if i is None:
                 raise TOMLDecodeError("Zeilenende erwartet")
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 FROZEN = bool(getattr(sys, "frozen", False))  # als fertige App (PyInstaller) gebaut
 HERE = Path(__file__).resolve().parent  # Programmdateien
 # Einstellungen und Stand liegen getrennt vom Programm, damit es sich ersetzen lässt
@@ -546,7 +558,10 @@ def open_target(target: str) -> None:
     elif IS_MAC:
         subprocess.run(["open", target], capture_output=True)
     else:
-        subprocess.run(["xdg-open", target], capture_output=True)
+        try:  # Server ohne Desktop: kein xdg-open – dann eben nicht öffnen
+            subprocess.run(["xdg-open", target], capture_output=True)
+        except OSError:
+            pass
 
 
 _PICK_TK = """
@@ -927,7 +942,15 @@ class CookieClient:
                 return ""
             if path.exists() and length and path.stat().st_size == int(length):
                 return "skip"
-            if self.index is None:
+            if self.index is None and path.exists():
+                # Server nennt keine Größe: laden und vergleichen, gleiche Datei nicht neu schreiben
+                tmp = path.with_name(path.name + ".part")
+                save_stream(r, tmp)
+                if filecmp.cmp(tmp, path, shallow=False):
+                    tmp.unlink()
+                    return "skip"
+                tmp.replace(path)
+            elif self.index is None:
                 save_stream(r, path)
             else:
                 # Erst laden, dann prüfen: liegt die Datei (evtl. umbenannt) schon irgendwo einsortiert?
@@ -1035,7 +1058,7 @@ class CookieClient:
 def setup_cookie(site: dict) -> None:
     print(f"""Cookie für {site['url']} einrichten:
   1. Im Browser bei {site['url']} einloggen.
-  2. Entwicklertools öffnen (Cmd+Alt+I) -> Application/Speicher -> Cookies -> {site['url']}
+  2. Entwicklertools öffnen (Mac: Cmd+Alt+I, sonst F12) -> Application/Speicher -> Cookies -> {site['url']}
   3. Den Cookie, dessen Name mit 'MoodleSession' beginnt, als  Name=Wert  einfügen.
      (Nur den Wert einfügen geht auch, dann wird der Name aus config.toml benutzt.)""")
     store_cookie(site, getpass.getpass("Cookie (Eingabe unsichtbar): "))
@@ -1100,6 +1123,7 @@ def sync_site(site: dict, courses: dict, target: Path) -> int:
     errors = 0
     for cid, label in courses.items():
         dest, label = course_dest(site, label, target)
+        print(f"[{name}] {label}")
         new, skipped, err = c.sync_course(int(cid), dest)
         errors += err
         st = load_state()
@@ -1108,7 +1132,7 @@ def sync_site(site: dict, courses: dict, target: Path) -> int:
             "errors": err, "time": int(time.time())}
         save_state(st)
         extra = f", {err} Fehler" if err else ""
-        print(f"[{name}] {label}: {new} neu, {skipped} schon vorhanden{extra}")
+        print(f"  = {new} neu, {skipped} schon vorhanden{extra}")
     return errors
 
 
@@ -1129,7 +1153,7 @@ def run_site(cfg: dict, name: str, interactive: bool) -> tuple[bool, str | None,
         except SessionExpired:
             if not interactive:
                 raise
-            print(f"[{name}] Session abgelaufen – Browser öffnet sich, bitte einloggen.")
+            print(f"[{name}] Session abgelaufen – bitte im Browser neu einloggen.")
             open_target(site["url"] + "/my/")
             setup_cookie(site)
             errors = sync_site(site, courses, target)
@@ -1360,7 +1384,7 @@ def job_enable() -> None:
         _mac_job_enable()
     else:
         raise SyncError("Automatischer Job geht nur unter macOS und Windows. Unter Linux z. B. per cron: "
-                        f"*/15 * * * * {' '.join(self_cmd('auto'))}")
+                        f"*/15 * * * * {shlex.join(self_cmd('auto'))}")
     st = load_state()
     st["job_cmd"] = self_cmd("auto")
     save_state(st)
@@ -1542,6 +1566,10 @@ def cmd_install(args: list[str]) -> int:
     if str(L["cmd"].parent) not in os.environ.get("PATH", "").split(os.pathsep):
         print(f"  Hinweis: {L['cmd'].parent} steht nicht im PATH. Im Terminal dann mit vollem Pfad aufrufen.")
     ensure_data()
+    if not (IS_MAC or IS_WIN):  # Linux/Server: kein eigener Job, dafür cron
+        print(f"Einstellungen: {DATA}\nFertig. Einrichten: „moodle-sync hilfe“ oder „moodle-sync ui“.\n"
+              f"Regelmäßig laden per cron (crontab -e): */15 * * * * {shlex.join(self_cmd('auto'))}")
+        return 0
     job = "--job" in args or ("--kein-job" not in args and sys.stdin and sys.stdin.isatty()
                               and _ask("Automatisch synchronisieren (Hintergrund-Job)?"))
     if job:
@@ -1646,6 +1674,57 @@ def ensure_data() -> None:
             shutil.copy2(HERE / n, DATA / n)
 
 
+EDIT_CMDS = {
+    "uni-neu": ("<kurz> <adresse>", "Uni hinzufügen, z. B. uni-neu meine https://moodle.uni-x.de"),
+    "uni-weg": ("<kurz>", "Uni entfernen (geladene Dateien bleiben)"),
+    "kurs-neu": ("<kurz> <id> <ordner>", "Kurs in einen Ordner laden (IDs: moodle-sync kurse <kurz>)"),
+    "kurs-weg": ("<kurz> <id>", "Kurs nicht mehr laden (geladene Dateien bleiben)"),
+    "zeitplan": ("[HH:MM …]", "Uhrzeiten anzeigen oder setzen, z. B. zeitplan 08:00 18:00"),
+}
+
+
+def cmd_edit(cmd: str, args: list[str]) -> int:
+    """Einstellungen ohne Oberfläche ändern (headless). Nutzt dieselbe Logik wie die Oberfläche."""
+    sys.path.insert(0, str(HERE))
+    import moodle_ui as ui
+    try:
+        return _edit(ui, cmd, args)
+    except ui.ms.SyncError as e:  # als Skript gestartet ist moodle_ui.ms ein eigenes Modul
+        raise SyncError(str(e)) from None
+
+
+def _edit(ui, cmd: str, args: list[str]) -> int:
+    want = {"uni-neu": 2, "uni-weg": 1, "kurs-neu": 3, "kurs-weg": 2}.get(cmd)
+    if want is not None and len(args) != want:
+        print(f"Benutzung: moodle-sync {cmd} {EDIT_CMDS[cmd][0]}")
+        return 2
+    if cmd == "uni-neu":
+        res = ui.api_post("/api/site/save", {"name": args[0], "url": args[1]})
+        how = "Anmeldename und Kennwort" if res["mode"] == "token" else "Cookie aus der Browser-Sitzung"
+        print(f"Uni '{res['name']}' gespeichert ({how}). Weiter mit: moodle-sync login {res['name']}")
+    elif cmd == "uni-weg":
+        ui.api_post("/api/site/remove", {"name": args[0]})
+        print(f"Uni '{args[0]}' entfernt.")
+    elif cmd == "kurs-neu":
+        name, cid, folder = args
+        title = ""
+        try:
+            title = dict((str(i), t) for i, t in client(site_cfg(load_config(), name)).courses()).get(cid, "")
+        except (SyncError, OSError):
+            pass
+        ui.api_post("/api/course/add", {"name": name, "courses": [
+            {"id": cid, "path": ui.tilde(Path(os.path.expanduser(folder)).resolve()), "title": title}]})
+        print(f"Kurs {cid}{' (' + title + ')' if title else ''} → {folder}")
+    elif cmd == "kurs-weg":
+        ui.api_post("/api/course/remove", {"name": args[0], "id": args[1]})
+        print(f"Kurs {args[1]} wird nicht mehr geladen.")
+    else:
+        if args:
+            ui.api_post("/api/settings", {"schedule": args})
+        print("Zeitplan:", ", ".join(load_config(required=False).get("schedule", DEFAULT_SCHEDULE)))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if not IS_WIN:
         os.umask(0o077)  # alles, was Moodle-Sync anlegt (Config, Stand, Log), nur für dich lesbar
@@ -1666,6 +1745,8 @@ def main(argv: list[str]) -> int:
             return moodle_ui.serve("--kein-browser" not in argv)
         if len(argv) > 1 and argv[1] == "job":
             return cmd_job(argv[2] if len(argv) > 2 else "status")
+        if len(argv) > 1 and argv[1] in EDIT_CMDS:
+            return cmd_edit(argv[1], argv[2:])
         cfg = load_config()
         if len(argv) > 1 and argv[1] == "auto":
             return cmd_auto(cfg)

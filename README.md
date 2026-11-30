@@ -2,7 +2,7 @@
 
 Lädt die Dateien deiner Moodle-Kurse in Ordner deiner Wahl: Folien, Übungsblätter, Ordner, verlinkte Sciebo-Freigaben. Die Abschnitte und Wochen werden wie in Moodle als Ordner angelegt. Was schon da ist, wird übersprungen. Auf Wunsch läuft es zweimal am Tag im Hintergrund und holt verpasste Termine nach, sobald der Rechner wieder online ist.
 
-Für **macOS** (ab 11, Apple-Chip) und **Windows** 10/11. Zugangsdaten liegen im macOS-Schlüsselbund bzw. in der Windows-Anmeldeinformationsverwaltung, nie in einer Datei.
+Als App für **macOS** (ab 11, Apple-Chip) und **Windows** 10/11, als Skript auch für Linux und Server ohne Oberfläche. Zugangsdaten liegen im macOS-Schlüsselbund bzw. in der Windows-Anmeldeinformationsverwaltung.
 
 ## Installieren
 
@@ -14,11 +14,23 @@ Die fertigen Apps gibt es unter **Releases** (rechts auf der GitHub-Seite). Pyth
 
 **Aktualisieren:** neue Version genauso installieren. Einstellungen, Kurse und Zugangsdaten bleiben.
 
-<details>
-<summary>Ohne App, als Skript (macOS mit Intel-Chip, Linux, Entwickler)</summary>
+### Ohne App: Skript für Terminal und Server
 
-Braucht Python ab 3.9. Ordner herunterladen, dann `sh install.sh` (macOS/Linux) bzw. `install.cmd` (Windows). Das legt den Befehl `moodle-sync` und einen Starter an; die Oberfläche öffnet sich dann im Browser statt in einem eigenen Fenster.
-</details>
+Für macOS mit Intel-Chip, Linux, Server ohne Bildschirm oder wenn du lieber im Terminal arbeitest. Braucht nur Python ab 3.9, keine weiteren Pakete.
+
+`Moodle-Sync-<Version>-Skript.zip` aus den Releases laden und entpacken, dann `sh install.sh` (macOS/Linux) bzw. `install.cmd` (Windows). Das legt den Befehl `moodle-sync` an. `moodle-sync ui` öffnet die Oberfläche im Browser; alles geht aber auch ohne sie:
+
+```bash
+moodle-sync uni-neu meine https://moodle.uni-beispiel.de
+moodle-sync login meine
+moodle-sync kurse meine
+moodle-sync kurs-neu meine 1234 ~/Studium/Mathe1/Moodle
+moodle-sync
+```
+
+Regelmäßig laden: auf macOS/Windows `moodle-sync job an`, unter Linux per cron, z. B. `*/15 * * * * $HOME/.local/bin/moodle-sync auto` (lädt nur, wenn ein Termin aus `moodle-sync zeitplan` offen ist). Unter Linux liegen die Zugangsdaten in `~/.config/moodle-sync/.secrets.json`, nur für dich lesbar.
+
+Die Oberfläche auf einem Server erreichst du über einen SSH-Tunnel: dort `moodle-sync ui --kein-browser`, lokal `ssh -L 8765:127.0.0.1:8765 <server>` (Port wie in der angezeigten Adresse) und die angezeigte Adresse im eigenen Browser öffnen.
 
 ## Benutzen
 
@@ -55,7 +67,7 @@ Geladene Dateien werden nie gelöscht. Ändert der Dozent eine Datei, wird sie b
 
 Standard: 8:00 und 18:00 Uhr. Der Hintergrund-Job schaut alle 15 Minuten nach (auf dem Mac auch bei jedem Netzwechsel). Ist ein Termin noch nicht erfolgreich gelaufen, lädt er nach. Ohne Netz wartet er still. Bei echten Fehlern (Sitzung abgelaufen, Zugang ungültig) gibt es eine Mitteilung.
 
-## Terminal (Skript-Version)
+## Befehle im Terminal
 
 | Befehl | Was passiert |
 |---|---|
@@ -64,6 +76,9 @@ Standard: 8:00 und 18:00 Uhr. Der Hintergrund-Job schaut alle 15 Minuten nach (a
 | `moodle-sync <kurz>` | nur eine Uni laden (Kurzname aus der Oberfläche) |
 | `moodle-sync kurse <kurz>` | eingeschriebene Kurse mit IDs anzeigen |
 | `moodle-sync login <kurz>` | neu anmelden |
+| `moodle-sync uni-neu <kurz> <adresse>` / `uni-weg <kurz>` | Uni hinzufügen / entfernen |
+| `moodle-sync kurs-neu <kurz> <id> <ordner>` / `kurs-weg <kurz> <id>` | Kurs laden / nicht mehr laden |
+| `moodle-sync zeitplan [08:00 18:00]` | Uhrzeiten anzeigen / setzen |
 | `moodle-sync job an` / `aus` / `status` | Hintergrund-Job |
 | `moodle-sync hilfe` | alle Befehle |
 

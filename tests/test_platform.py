@@ -62,6 +62,66 @@ class Konfig(unittest.TestCase):
         self.assertEqual(ms.load_config(), cfg)
 
 
+class Herunterladen(unittest.TestCase):
+    def test_gleiche_datei_ohne_groesse_nicht_neu(self):
+        """Server ohne Content-Length (z. B. Browser-Sitzung): gleiche Datei zählt als vorhanden."""
+        import http.server
+        body = {"v": b"Inhalt 1"}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"  # ohne Content-Length bis Verbindungsende
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", 'attachment; filename="Folie.pdf"')
+                self.end_headers()
+                self.wfile.write(body["v"])
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = ms.CookieClient.__new__(ms.CookieClient)
+            c.site, c._index = {"name": "t"}, None
+            c.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            d = Path(tempfile.mkdtemp())
+            url = f"http://127.0.0.1:{srv.server_address[1]}/f"
+            self.assertEqual(c._download(url, d, d, "x"), "new")
+            self.assertEqual(c._download(url, d, d, "x"), "skip")
+            body["v"] = b"Inhalt 2"
+            self.assertEqual(c._download(url, d, d, "x"), "new")
+            self.assertEqual((d / "Folie.pdf").read_bytes(), b"Inhalt 2")
+            self.assertEqual([p.name for p in d.iterdir()], ["Folie.pdf"])
+        finally:
+            srv.shutdown()
+
+
+class OhneOberflaeche(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, "-I", str(ROOT / "moodle_sync.py"), *args],
+                              capture_output=True, text=True, env=os.environ, timeout=60)
+
+    def test_kurse_und_zeitplan_im_terminal(self):
+        ui.save_config({"target": "~/Moodle", "sites": {"t": {"url": "https://m.example", "mode": "token",
+                                                              "courses": {}}}})
+        ziel = str(Path.home() / "Moodle" / "Mathe")
+        r = self.run_cli("kurs-neu", "t", "5", ziel)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ms.load_config()["sites"]["t"]["courses"], {"5": ui.tilde(ziel)})
+        r = self.run_cli("kurs-neu", "t", "6", str(Path(ziel).anchor))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("FEHLER", r.stderr)
+        self.assertEqual(self.run_cli("zeitplan", "07:30", "19:00").returncode, 0)
+        self.assertEqual(ms.load_config()["schedule"], ["07:30", "19:00"])
+        self.assertEqual(self.run_cli("kurs-weg", "t", "5").returncode, 0)
+        self.assertEqual(ms.load_config()["sites"]["t"]["courses"], {})
+        self.assertEqual(self.run_cli("uni-weg", "t").returncode, 0)
+        self.assertEqual(ms.load_config()["sites"], {})
+
+
 class Sperre(unittest.TestCase):
     def test_zweiter_prozess_wartet_nicht(self):
         code = ("import sys;sys.path.insert(0,sys.argv[1]);import moodle_sync as ms\n"
