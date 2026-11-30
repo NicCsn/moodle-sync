@@ -114,7 +114,7 @@ jobs:
           python3 -I "build/$d/moodle_sync.py" hilfe > /dev/null
       - name: Skript-Paket auf Linux ohne Desktop installieren und benutzen
         run: |
-          export HOME=$(mktemp -d)
+          export HOME=$(mktemp -d); unset XDG_CONFIG_HOME
           cd build && unzip -q installer/*.zip -d "$HOME/dl" && cd "$HOME/dl"/*/
           sh install.sh --kein-job < /dev/null
           m="$HOME/.local/bin/moodle-sync"
