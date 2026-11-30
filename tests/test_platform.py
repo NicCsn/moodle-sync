@@ -101,8 +101,9 @@ class Herunterladen(unittest.TestCase):
 
 class OhneOberflaeche(unittest.TestCase):
     def run_cli(self, *args):
-        return subprocess.run([sys.executable, "-I", str(ROOT / "moodle_sync.py"), *args],
-                              capture_output=True, text=True, env=os.environ, timeout=60)
+        return subprocess.run([sys.executable, "-I", "-X", "utf8", str(ROOT / "moodle_sync.py"), *args],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              env=os.environ, timeout=60)
 
     def test_kurse_und_zeitplan_im_terminal(self):
         ui.save_config({"target": "~/Moodle", "sites": {"t": {"url": "https://m.example", "mode": "token",

@@ -26,6 +26,9 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]  # ubuntu = Server ohne Desktop
         python: ["3.9", "3.12"]
+        exclude:  # aktuelles Ubuntu hat kein 3.9 mehr; 3.9 wird auf macOS/Windows geprüft
+          - os: ubuntu-latest
+            python: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
